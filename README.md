@@ -83,7 +83,13 @@ Later updates install from the dashboard. Recovery and going back to GL.iNet fir
 
 ## How this repository works
 
-NeoPhoenix has one source, in the [Beryl 7 repository](https://github.com/misal1337/gl-mt3600be-openwrt). This repository builds the Beryl AX image from it (the tag in `SOURCE`) and holds the Beryl AX releases, so both routers get the same features and the same version numbers. The Beryl AX's dashboard updater looks for its updates here.
+GitHub Actions checks the [author’s latest stable Beryl AX release](https://github.com/misal1337/gl-mt3000-openwrt/releases/latest) hourly. To check immediately, open [Actions → build](../../actions/workflows/build.yml), choose **Run workflow** on `main` and select **Check for a new stable Beryl AX release**. Leave it unchecked to rebuild the current version.
+
+For a newer version, the workflow reads the upstream release’s source tag and OpenWrt version, resolves the exact [shared source](https://github.com/misal1337/gl-mt3600be-openwrt) commit and applies `patches/gateway-ports.patch`. It runs the port and VLAN tests, builds the firmware, checks the checksum and runs the QEMU smoke test. Only after success does it push `VERSION`, `SOURCE`, `SOURCE_COMMIT` and `OPENWRT` to `main`. The fork keeps its own workflow, documentation and patches.
+
+Download the firmware and SHA256SUMS from the successful run’s **Artifacts** section. Publishing a release and installing firmware remain manual. The router’s dashboard updater still points to the original author and can replace the custom controls.
+
+If a check fails, inspect the failing step in Actions. The next hourly check retries the latest stable release. If the patch no longer applies, adapt it to the new shared source before retrying. No personal token is required.
 
 ## Credits
 

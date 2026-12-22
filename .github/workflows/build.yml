@@ -1,40 +1,86 @@
 name: build
 # NeoPhoenix for the Beryl AX is built from the Beryl 7 repository's source
-# (one source, two images): SOURCE names its branch or tag. A tag here makes
+# (one source, two images): SOURCE_COMMIT pins the shared code. A tag here makes
 # a draft release with the Beryl AX image.
 on:
   push:
     tags: [ "v*" ]
   schedule:
-    - cron: "45 20 * * *" # 02:15 in India
+    - cron: "17 0-19,21-23 * * *"
+    - cron: "17 20 * * *"
   workflow_dispatch:
+    inputs:
+      check_upstream:
+        description: Check for a new stable Beryl AX release instead of rebuilding
+        type: boolean
+        default: false
+concurrency:
+  group: berylax-${{ (github.event_name == 'schedule' || inputs.check_upstream) && 'upstream' || github.run_id }}
+  cancel-in-progress: false
 permissions:
-  contents: write
+  contents: read
 env:
-  OPENWRT: "25.12.7"
   DEVICE: berylax
 jobs:
+  upstream:
+    runs-on: ubuntu-24.04
+    outputs:
+      update: ${{ steps.latest.outputs.update }}
+      version: ${{ steps.latest.outputs.version }}
+      source: ${{ steps.latest.outputs.source }}
+      sha: ${{ steps.latest.outputs.sha }}
+      openwrt: ${{ steps.latest.outputs.openwrt }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Check for a stable upstream release
+        id: latest
+        if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || inputs.check_upstream)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 -B ci/test_upstream.py
+          python3 -B ci/upstream.py
+
   # Every night: has OpenWrt's branch moved, or what we compile? Then the firmware
   # is built and tested on it, and the work directory saved from main: the only
   # cache every release tag can use (a tag's own cache is for that tag alone).
   # So a release compiles only what changed, and an OpenWrt update that breaks
   # something shows before a release, not in it.
   check:
+    needs: upstream
+    # Retain the nightly cache check at 20:17 UTC. New releases always build.
+    if: needs.upstream.outputs.update == 'true' || (!inputs.check_upstream && (github.event_name != 'schedule' || github.event.schedule == '17 20 * * *'))
     runs-on: ubuntu-24.04
     outputs:
+      sha: ${{ steps.pin.outputs.sha }}
+      openwrt: ${{ steps.pin.outputs.openwrt }}
+      version: ${{ steps.pin.outputs.version }}
       key: ${{ steps.k.outputs.key }}
-      build: ${{ github.event_name != 'schedule' || steps.have.outputs.cache-hit != 'true' }}
+      build: ${{ needs.upstream.outputs.update == 'true' || github.event_name != 'schedule' || steps.have.outputs.cache-hit != 'true' }}
     steps:
       - uses: actions/checkout@v5
-      - name: Source
-        run: echo "SOURCE_REF=$(tr -d '[:space:]' < SOURCE)" >> "$GITHUB_ENV"
+      - name: Select firmware inputs
+        id: pin
+        env:
+          SHA: ${{ needs.upstream.outputs.sha }}
+          VERSION: ${{ needs.upstream.outputs.version }}
+          OPENWRT: ${{ needs.upstream.outputs.openwrt }}
+        run: |
+          echo "sha=${SHA:-$(cat SOURCE_COMMIT)}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION:-$(cat VERSION)}" >> "$GITHUB_OUTPUT"
+          echo "openwrt=${OPENWRT:-$(cat OPENWRT)}" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v5
         with:
           repository: misal1337/gl-mt3600be-openwrt
-          ref: ${{ env.SOURCE_REF }}
+          ref: ${{ steps.pin.outputs.sha }}
           path: src
+          persist-credentials: false
       - name: Cache key
         id: k
+        env:
+          OPENWRT: ${{ steps.pin.outputs.openwrt }}
         run: |
           case $OPENWRT in
           *-SNAPSHOT) rev=$(curl -fsS --retry 5 --retry-all-errors "https://downloads.openwrt.org/releases/$OPENWRT/targets/mediatek/filogic/version.buildinfo") ;;
@@ -51,19 +97,21 @@ jobs:
           lookup-only: true
 
   firmware:
+    env:
+      OPENWRT: ${{ needs.check.outputs.openwrt }}
+      VERSION: ${{ needs.check.outputs.version }}
     needs: check
     if: needs.check.outputs.build == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 300
     steps:
       - uses: actions/checkout@v5
-      - name: Source
-        run: echo "SOURCE_REF=$(tr -d '[:space:]' < SOURCE)" >> "$GITHUB_ENV"
       - uses: actions/checkout@v5
         with:
           repository: misal1337/gl-mt3600be-openwrt
-          ref: ${{ env.SOURCE_REF }}
+          ref: ${{ needs.check.outputs.sha }}
           path: src
+          persist-credentials: false
           fetch-depth: 0
       - name: Apply Beryl AX port changes
         run: git -C src apply ../patches/gateway-ports.patch
@@ -98,11 +146,14 @@ jobs:
           if [ "$GITHUB_REF_TYPE" = tag ]; then
             RELEASE="$GITHUB_REF_NAME"
           else
-            RELEASE="v$(tr -d '[:space:]' < VERSION)"
+            RELEASE="v$VERSION"
           fi
           [[ "$RELEASE" =~ ^v[0-9]+(\.[0-9]+)*$ ]] || exit 1
           export RELEASE
           bash src/ci/build.sh
+          cd src/out
+          test "$(cat RELEASE)" = "$RELEASE"
+          sha256sum -c SHA256SUMS
       # (from main only: another branch's or a tag's cache is of no use to the next
       # release, and pushed the useful ones out: 10 GB in all)
       - name: Save build cache
@@ -128,33 +179,21 @@ jobs:
             src/out/*.manifest
             src/out/packages/
           if-no-files-found: error
-      - name: Draft release (tags only)
-        if: startsWith(github.ref, 'refs/tags/v')
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          sha=$(cut -d' ' -f1 src/out/SHA256SUMS)
-          git fetch -q --force origin "refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME"
-          changes=$(git tag -l --format='%(contents)' "$GITHUB_REF_NAME")
-          sed -e "s|__SHA256__|$sha|" -e "s|__OPENWRT__|$(cat src/out/OPENWRT)|" docs/release-notes.md > notes.md
-          awk -v c="${changes:-See the commit history.}" '{ if ($0 == "__CHANGES__") print c; else print }' notes.md > notes2.md
-          gh release create "$GITHUB_REF_NAME" --draft --title "NeoPhoenix $GITHUB_REF_NAME for the Beryl AX (GL-MT3000)" \
-            --notes-file notes2.md src/out/berylax-neophoenix-sysupgrade.bin src/out/SHA256SUMS
-
   # the web UI and backends on OpenWrt x86-64 in QEMU, as for the Beryl 7
   smoke:
-    needs: firmware
+    needs: [check, firmware]
+    env:
+      OPENWRT: ${{ needs.check.outputs.openwrt }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
-      - name: Source
-        run: echo "SOURCE_REF=$(tr -d '[:space:]' < SOURCE)" >> "$GITHUB_ENV"
       - uses: actions/checkout@v5
         with:
           repository: misal1337/gl-mt3600be-openwrt
-          ref: ${{ env.SOURCE_REF }}
+          ref: ${{ needs.check.outputs.sha }}
           path: src
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           name: berylax-neophoenix-${{ github.run_number }}
@@ -169,3 +208,56 @@ jobs:
           sudo apt-get update -qq && sudo apt-get install -y -qq qemu-system-x86 >/dev/null
       - name: Smoke test
         run: cd src && bash ci/smoke.sh ../art/packages
+
+  update:
+    needs: [upstream, smoke]
+    if: needs.upstream.outputs.update == 'true' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+      - name: Record tested pins on main
+        env:
+          VERSION: ${{ needs.upstream.outputs.version }}
+          SOURCE: ${{ needs.upstream.outputs.source }}
+          SHA: ${{ needs.upstream.outputs.sha }}
+          OPENWRT: ${{ needs.upstream.outputs.openwrt }}
+        run: |
+          echo "$VERSION" > VERSION
+          echo "$SOURCE" > SOURCE
+          echo "$SHA" > SOURCE_COMMIT
+          echo "$OPENWRT" > OPENWRT
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add VERSION SOURCE SOURCE_COMMIT OPENWRT
+          git commit -m "Update Beryl AX to NeoPhoenix v$VERSION (OpenWrt $OPENWRT)"
+          git push origin HEAD:refs/heads/main
+          echo "Updated main to v$VERSION. Download berylax-neophoenix-$GITHUB_RUN_NUMBER from this run." >> "$GITHUB_STEP_SUMMARY"
+
+  draft:
+    needs: smoke
+    if: startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: berylax-neophoenix-${{ github.run_number }}
+          path: src/out
+      - name: Draft release (tags only)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then exit 0; fi
+          sha=$(cut -d' ' -f1 src/out/SHA256SUMS)
+          git fetch -q --force origin "refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME"
+          changes=$(git tag -l --format='%(contents)' "$GITHUB_REF_NAME")
+          sed -e "s|__SHA256__|$sha|" -e "s|__OPENWRT__|$(cat src/out/OPENWRT)|" docs/release-notes.md > notes.md
+          awk -v c="${changes:-See the commit history.}" '{ if ($0 == "__CHANGES__") print c; else print }' notes.md > notes2.md
+          gh release create "$GITHUB_REF_NAME" --draft --title "NeoPhoenix $GITHUB_REF_NAME for the Beryl AX (GL-MT3000)" \
+            --notes-file notes2.md src/out/berylax-neophoenix-sysupgrade.bin src/out/SHA256SUMS
