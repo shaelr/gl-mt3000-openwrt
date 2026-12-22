@@ -1,0 +1,695 @@
+diff --git a/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/vlan.js b/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/vlan.js
+index 5c7ec27..beba258 100644
+--- a/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/vlan.js
++++ b/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/vlan.js
+@@ -145,7 +145,7 @@ function model(io) {
+ 
+ 		if (hints[p] == 'all' && all) mode = 'all';
+ 		else if (hints[p] == 'none' && !tm.length) mode = 'none';
+-		else if (hints[p] == 'custom' && !(all && others.length)) mode = 'custom';
++		else if (hints[p] == 'custom') mode = 'custom';
+ 		else mode = !others.length ? (tm.length ? 'custom' : 'all') : all ? 'all' : tm.length ? 'custom' : 'none';
+ 
+ 		state[p] = { native, tagged: tagged.sort(byNum), mode, custom: mode == 'custom' ? tm : [] };
+diff --git a/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/wan.js b/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/wan.js
+index 9dc27cf..3a90527 100644
+--- a/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/wan.js
++++ b/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/wan.js
+@@ -92,9 +92,15 @@ return baseclass.extend({
+ 		return uci.sections('network', 'device').filter((d) => d.name == 'br-lan')[0];
+ 	},
+ 
++	/* Beryl AX interface IDs do not follow failover order. */
++	portName(port) {
++		return port == 'eth0' ? 'wan' : port == 'eth1' ? 'wan2' : null;
++	},
++
+ 	/* a free name for a new connection and its IPv6 companion: wan, wan2, ... */
+ 	freeName() {
+ 		const taken = new Set(uci.sections('network', 'interface').map((x) => x['.name']));
++		uci.sections('network', 'cortex_saved_wan').forEach((x) => taken.add(x.connection));
+ 		let name = 'wan';
+ 
+ 		for (let suffix = 2; taken.has(name) || taken.has(`${name}6`); suffix++)
+@@ -106,7 +112,11 @@ return baseclass.extend({
+ 	/* the Ethernet port under a connection: "eth0" for eth0, eth0.744 or a
+ 	   VLAN device (802.1Q/802.1ad) on eth0 */
+ 	portOf(n) {
+-		const dev = String(uci.get('network', n, 'device') || '');
++		return this.devicePort(uci.get('network', n, 'device'));
++	},
++
++	devicePort(device) {
++		const dev = String(device || '');
+ 		const vd = uci.sections('network', 'device').filter((d) => d.name == dev && /^8021(q|ad)$/.test(d.type || ''))[0];
+ 
+ 		return vd ? String(vd.ifname || '') : dev.split('.')[0];
+@@ -133,7 +143,7 @@ return baseclass.extend({
+ 	movePort(n, p, ports) {
+ 		const from = this.portOf(n);
+ 
+-		if (!p || from == p || this.lastLan(p))
++		if (!p || from == p || this.lastLan(p) || this.portName(from) || this.portName(p))
+ 			return;
+ 
+ 		const other = this.wans().filter((w) => w['.name'] != n && this.portOf(w['.name']) == p)[0];
+@@ -469,12 +479,54 @@ return baseclass.extend({
+ 			}
+ 		}
+ 
++		this.leaveLan(v.port);
++	},
++
++	/* Store the port's own memberships, never a copy of the whole bridge.
++	   Follow managed networks by name if their VLAN IDs change. Keep raw
++	   flags for LuCI-created bridge VLANs without a corresponding network. */
++	rememberLan(vm, port) {
++		const entries = [];
++		for (const v of Object.values(vm.vlans)) {
++			const e = v.entries.find((x) => x.port == port);
++			if (e) entries.push({ vid: v.vid, network: vm.netOf(v.vid)?.name || null, raw: e.raw });
++		}
++		set.put('network', vm.bridge.sid, 'cortex_lan_' + port,
++			JSON.stringify({ mode: vm.ports[port].mode, entries }));
++	},
++
++	lanProfile(port) {
++		const raw = this.bridge()?.['cortex_lan_' + port];
++		if (!raw) return {};
++		const vm = vlan.model(vui.io);
++		if (!vm?.filtering) return null;
++		try {
++			const { mode, entries } = JSON.parse(raw);
++			if (!['all', 'none', 'custom'].includes(mode) || !Array.isArray(entries)) return null;
++			const profile = { native: null, mode, custom: [] };
++			const members = new Map();
++			for (const e of entries) {
++				const x = vlan.parseEntry(e.raw);
++				const vid = e.network ? vm.vidOfNet(e.network) : e.vid;
++				if (x.port != port || !vm.vlans[vid] || members.has(vid) ||
++					(!e.network && !vm.unmanaged.includes(vid))) return null;
++				if (x.pvid || (x.untagged && profile.native == null)) profile.native = vid;
++				else if (mode == 'custom') profile.custom.push(vid);
++				members.set(vid, x.raw);
++			}
++			return { profile, members };
++		}
++		catch (e) { return null; }
++	},
++
++	leaveLan(port) {
+ 		/* the port leaves the LAN bridge */
+ 		const b = this.bridge();
+ 
+-		if (b && L.toArray(b.ports).indexOf(v.port) >= 0) {
++		if (b && L.toArray(b.ports).indexOf(port) >= 0) {
+ 			const vm = vlan.model(vui.io);	/* before the port list changes */
+-			const rest = L.toArray(b.ports).filter((p) => p != v.port);
++			const rest = L.toArray(b.ports).filter((p) => p != port);
++			if (vm?.filtering && vm.ports[port]) this.rememberLan(vm, port);
+ 
+ 			set.put('network', b['.name'], 'ports', rest.length ? rest : null);
+ 			/* no port left: the LAN stays up for Wi-Fi and USB adapters */
+@@ -591,14 +643,108 @@ return baseclass.extend({
+ 		});
+ 	},
+ 
+-	remove(n, ports) {
++	/* Keep credentials in the same UCI file as the live connection. netifd
++	   ignores this section type. Save and role change share one LuCI apply. */
++	saved(port) {
++		return uci.get('network', 'cortex_saved_' + port);
++	},
++
++	needsRestore(port) {
++		return port == 'eth0' || !!this.saved(port) || this.bridge()?.['cortex_restore_' + port] == '1';
++	},
++
++	park(n, port) {
++		if (this.portName(port) != n || this.saved(port) || !this.canBridge(n) || this.portOf(n) != port) return false;
++		const s = uci.get('network', n);
++		const ids = [ n, this.companion(n)?.ours && n + '6', this.alias(n)?.['.name'] ];
++		const zones = uci.sections('firewall', 'zone');
++		const sections = uci.sections('network').filter((x) => ids.includes(x['.name']) || x.cortex_onu == n)
++			.map((x) => ({
++				id: x['.name'], type: x['.type'],
++				options: Object.fromEntries(Object.entries(x).filter(([ k ]) => !k.startsWith('.'))),
++				zones: zones.filter((z) => L.toArray(z.network).includes(x['.name'])).map((z) => z.name)
++			}));
++		const iface = s.proto == 'pppoe' ? 'pppoe-' + n : s.device;
++		const queues = uci.sections('sqm', 'queue').filter((q) => q.interface == iface && q.enabled == '1').map((q) => q['.name']);
++		const upnp = uci.sections('upnpd', 'upnpd')[0]?.external_iface == n;
++		const mtu = s.proto == 'pppoe' && s.mtu == '1500' ? this.mtuDevs(s.device).filter((d) =>
++			uci.sections('network', 'device').some((x) => x.name == d && x.mtu == '1508')) : [];
++		const sid = uci.add('network', 'cortex_saved_wan', 'cortex_saved_' + port);
++		if (port == 'eth1') set.put('network', this.bridge()['.name'], 'cortex_restore_eth1', '1');
++		uci.set('network', sid, 'connection', n);
++		uci.set('network', sid, 'profile', JSON.stringify({ port, sections, iface, queues, upnp, mtu }));
++		return true;
++	},
++
++	restore(port) {
++		const backup = this.saved(port);
++		const n = backup?.connection;
++		if (backup?.['.type'] != 'cortex_saved_wan' || !n || this.portName(port) != n ||
++			!L.toArray(this.bridge()?.ports).includes(port)) return false;
++		const zones = uci.sections('firewall', 'zone');
++		let profile;
++		/* Validate before staging anything. Never replace an existing connection
++		   or create a default WAN when the stored profile cannot be used. */
++		try {
++			profile = JSON.parse(backup.profile);
++			const { sections, queues, mtu } = profile;
++			const main = sections.find((x) => x.id == n);
++			if (uci.get('network', n + '6') || uci.sections('network', 'interface').some((x) => this.portOf(x['.name']) == port) ||
++				profile.port != port || !Array.isArray(queues) || !Array.isArray(mtu) ||
++				main?.type != 'interface' || !main.zones.includes('wan') || !WAN_PROTO.test(main.options.proto) ||
++				this.devicePort(main.options.device) != port ||
++				new Set(sections.map((x) => x.id)).size != sections.length ||
++				sections.some((x) => !x.id || uci.get('network', x.id) || !['interface', 'route'].includes(x.type) ||
++					!x.options || typeof x.options != 'object' || Array.isArray(x.options) ||
++					(x.id != n && x.id != n + '6' && x.options.device != '@' + n && x.options.cortex_onu != n) ||
++					!Array.isArray(x.zones) || x.zones.some((z) => !zones.some((a) => a.name == z)))) return false;
++		}
++		catch (e) { return false; }
++
++		this.leaveLan(port);
++		for (const x of profile.sections) {
++			uci.add('network', x.type, x.id);
++			for (const [ k, v ] of Object.entries(x.options)) uci.set('network', x.id, k, v);
++			for (const z of zones.filter((a) => x.zones.includes(a.name))) {
++				const list = L.toArray(uci.get('firewall', z['.name'], 'network'));
++				if (!list.includes(x.id)) set.put('firewall', z['.name'], 'network', list.concat(x.id));
++			}
++		}
++		if (uci.get('network', n + '6', 'cortex_v6pass') == '1') this.relay6(n + '6', true);
++		profile.mtu.forEach((d) => this.devMtu(d, true, n));
++		for (const q of uci.sections('sqm', 'queue'))
++			if (profile.queues.includes(q['.name']) && q.interface == profile.iface)
++				set.put('sqm', q['.name'], 'enabled', '1');
++		const u = uci.sections('upnpd', 'upnpd')[0];
++		if (profile.upnp && u && !u.external_iface) set.put('upnpd', u['.name'], 'external_iface', n);
++		if (port == 'eth1') set.put('network', this.bridge()['.name'], 'cortex_restore_eth1', null);
++		uci.remove('network', backup['.name']);
++		return true;
++	},
++
++	/* Only release a port if remove() will also drop every interface using it. */
++	canBridge(n) {
++		const port = this.portOf(n);
++		const six = this.companion(n)?.ours ? n + '6' : null;
++
++		return !!port && this.bridge()?.type == 'bridge' &&
++			!uci.sections('network', 'interface').some((s) => s['.name'] != n && s['.name'] != six &&
++				s.cortex_onu != n && this.portOf(s['.name']) == port) &&
++			!uci.sections('network', 'device').some((d) => d.type == 'bridge' && d.name != 'br-lan' && L.toArray(d.ports).includes(port));
++	},
++
++	remove(n, ports, saved = this.lanProfile(this.portOf(n))) {
+ 		const s = uci.get('network', n);
+-		const port = String(s?.device || '').split('.')[0];
++		const port = this.portOf(n);
++		if (!saved) throw new Error(_('Check the saved LAN VLANs before removing this WAN.'));
+ 		const al = this.alias(n);
+ 
+ 		if (s?.proto == 'pppoe' && s.mtu == '1500')
+ 			this.mtuDevs(s.device).forEach((d) => this.devMtu(d, false, n));
+-		if (this.companion(n)?.ours) this.drop(`${n}6`);
++		if (this.companion(n)?.ours) {
++			if (uci.get('network', n + '6', 'cortex_v6pass') == '1') this.relay6(n + '6', false);
++			this.drop(n + '6');
++		}
+ 		if (al) this.drop(al['.name']);
+ 		/* its ONU/ONT access (cortex/onu.js): the interface and its route */
+ 		uci.sections('network').filter((x) => x.cortex_onu == n).forEach((x) => x['.type'] == 'interface' ? this.drop(x['.name']) : uci.remove('network', x['.name']));
+@@ -606,7 +752,7 @@ return baseclass.extend({
+ 
+ 		/* give the port back to the LAN when nothing else uses it */
+ 		const b = this.bridge();
+-		const used = uci.sections('network', 'interface').some((x) => String(x.device || '').split('.')[0] == port);
++		const used = uci.sections('network', 'interface').some((x) => this.portOf(x['.name']) == port);
+ 
+ 		if (b && port && (ports || []).indexOf(port) >= 0 && !used && L.toArray(b.ports).indexOf(port) < 0) {
+ 			const vm = vlan.model(vui.io);
+@@ -614,9 +760,20 @@ return baseclass.extend({
+ 
+ 			set.put('network', b['.name'], 'ports', all);
+ 
+-			/* back as Default untagged + Allow All */
+-			if (vm?.filtering)
+-				vlan.write(vui.io, vm, { ports: all });
++			/* First use gets the ordinary bridge defaults. Allow All includes
++			   networks created while the port was a WAN. */
++			if (vm?.filtering) {
++				const profiles = saved.profile ? { [port]: saved.profile } : {};
++				vlan.write(vui.io, vm, { ports: all, profiles });
++				if (saved.profile) {
++					for (const [ vid, raw ] of saved.members) {
++						const sid = vm.vlans[vid].sid;
++						const list = vlan.words(uci.get('network', sid, 'ports'));
++						set.put('network', sid, 'ports', list.filter((e) => vlan.parseEntry(e).port != port).concat(raw));
++					}
++					set.put('network', b['.name'], 'cortex_lan_' + port, null);
++				}
++			}
+ 		}
+ 	}
+ });
+diff --git a/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/wanform.js b/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/wanform.js
+index 1381946..d1356b5 100644
+--- a/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/wanform.js
++++ b/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/wanform.js
+@@ -585,7 +585,10 @@ return baseclass.extend({
+ 		if (!n) {
+ 			const taken = new Set(uci.sections('network', 'interface').map((i) => i['.name']));
+ 
+-			f.input('name', _('Name'), wan.freeName(), { validate: (v, all) => set.vName(v) || (taken.has(v) ? _('This name is already used.') :
++			const fixed = Array.from(ctx.ports).map((p) => wan.portName(p)).find((id) => id && !taken.has(id));
++			f.input('name', _('Name'), fixed || wan.freeName(), { validate: (v, all) => set.vName(v) ||
++				(wan.portName(all.port) && wan.portName(all.port) != v ? _('Use %s for this port.').format(wan.portName(all.port)) :
++				taken.has(v) ? _('This name is already used.') :
+ 				needs6(all) && taken.has(`${v}6`) ? _('Choose a different name. Its IPv6 companion name is already used.') : null) });
+ 		}
+ 
+diff --git a/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/set/internet.js b/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/set/internet.js
+index d931eae..a90d7fe 100644
+--- a/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/set/internet.js
++++ b/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/set/internet.js
+@@ -200,8 +200,7 @@ return view.extend({
+ 	/*
+ 	 * Gateway Ports (UniFi's): every Ethernet port of the router, 1 to n in
+ 	 * the board's order, coloured by its link speed, and which WAN uses it.
+-	 * Picking a WAN for a port moves that connection there (wan.movePort);
+-	 * applied at once like every other change.
++	 * Each built-in port keeps its WAN identity while acting as LAN.
+ 	 */
+ 	portsBox() {
+ 		/* a USB modem or phone in use for the Internet (cortex.extra usbtether):
+@@ -259,16 +258,44 @@ return view.extend({
+ 			if (p.usb)
+ 				return E('span', { 'data-tip': _('USB Ethernet adapters are extra LAN ports; they are never used as a WAN.') }, [ data.portLabel(p.device) ]);
+ 			const cur = wanOn(p.device) || '';
++			const restore = wan.needsRestore(p.device);
++			const name = wan.portName(p.device);
++			if (!name || (cur && cur != name))
++				return E('span', {}, [ cur ? this.connLabel(cur) : data.portLabel(p.device) ]);
+ 			const sel = E('select', { 'class': `cbi-input-select u-gp-sel${cur ? ' on' : ''}`, 'aria-label': _('WAN assignment of port %d').format(ports.indexOf(p) + 1),
+ 				'change': (ev) => {
+ 					const to = ev.target.value;
+ 					const go = () => {
+-						if (to == NEW)
+-							/* one more Internet connection (wan2 ...) by DHCP on this port; its
+-							   editor changes the rest. It joins WAN Priority by itself. */
+-							wan.save(null, Object.assign(wan.read(null), { port: p.device, name: wan.freeName() }), this.ports);
++						if (to == LAN) {
++							const lan = wan.lanProfile(p.device);
++							if (!lan) {
++								ev.target.value = cur;
++								ui.addNotification(null, E('p', {}, [ _('Cannot restore the saved LAN VLANs. Check the VLAN networks and bridge filtering. The port remains on WAN.') ]), 'warning');
++								return;
++							}
++							if (!wan.park(cur, p.device)) {
++								ev.target.value = cur;
++								ui.addNotification(null, E('p', {}, [ _('Could not save the WAN settings. The port is unchanged.') ]), 'warning');
++								return;
++							}
++							this.remove(cur, lan);
++						}
++						else if (restore) {
++							if (!wan.restore(p.device)) {
++								ev.target.value = '';
++								ui.addNotification(null, E('p', {}, [ _('Cannot restore the saved WAN settings. Check for missing settings or a conflicting connection. The port remains on LAN.') ]), 'warning');
++								return;
++							}
++						}
++						else if (uci.get('network', name) || uci.get('network', name + '6') || !wan.wanZone() ||
++							uci.sections('network', 'interface').some((x) => wan.portOf(x['.name']) == p.device)) {
++							ev.target.value = '';
++							ui.addNotification(null, E('p', {}, [ _('Cannot create WAN 2. Check the port, interface names and WAN firewall zone.') ]), 'warning');
++							return;
++						}
+ 						else
+-							this.remove(cur);
++							/* First use of the original LAN port as an additional WAN. */
++							wan.save(null, Object.assign(wan.read(null), { port: p.device, name }), this.ports);
+ 						set.commit().catch(() => null).then(() => this.list());
+ 					};
+ 					/* the LAN's only built-in port: the LAN is Wi-Fi (and USB adapters) after that */
+@@ -277,7 +304,12 @@ return view.extend({
+ 						(last ? _('This is the only built-in LAN port. After this, devices reach the router over Wi-Fi or a USB Ethernet adapter.') : null) : null;
+ 
+ 					if (!to || to == cur) return;
+-					if (to == LAN && !confirm(_('Remove the Internet connection %s and use this port for the LAN?').format(this.connLabel(cur)))) { ev.target.value = cur; return; }
++					if (to == LAN) {
++						const msg = _('Use %s as LAN? Disconnect the upstream cable first to keep that network off your LAN.').format(p.device) +
++							'\n\n' + _('This saves the settings for %s and disconnects it. Internet access may stop. Switching back restores the saved settings.').format(this.connLabel(cur));
++
++						if (!confirm(msg)) { ev.target.value = cur; return; }
++					}
+ 					if (last && !this.lanWifi()) {
+ 						ev.target.value = cur;
+ 						ui.addNotification(null, E('p', {}, [ _('Turn on a Wi-Fi network of the LAN first: without it nothing could reach the router once its only LAN port is a WAN.') ]), 'warning');
+@@ -285,7 +317,7 @@ return view.extend({
+ 					}
+ 					if (!warn) return go();
+ 					ev.target.value = cur;
+-					ui.showModal(_('Use this port for %s?').format(this.connLabel(wan.freeName())), [
++					ui.showModal(_('Use this port for %s?').format(this.connLabel(name)), [
+ 						E('p', {}, [ warn ]),
+ 						E('div', { 'class': 'right' }, [
+ 							E('button', { 'type': 'button', 'class': 'btn', 'click': ui.hideModal }, [ _('Cancel') ]), ' ',
+@@ -293,16 +325,14 @@ return view.extend({
+ 						])
+ 					]);
+ 				} }, [
+-				/* two choices: LAN, or a connection of its own (WAN 2 while there
+-				   is a WAN). Taking over another port's WAN is done in that
+-				   connection's settings (Port) */
++				/* eth0 is always WAN and eth1 is always WAN 2, even when used alone. */
+ 				E('option', { 'value': cur ? LAN : '' }, [ cur ? _('LAN') : data.portLabel(p.device) ]),
+-				E('option', { 'value': cur || NEW, 'selected': cur ? '' : null }, [ this.connLabel(cur || wan.freeName()) ])
++				E('option', { 'value': cur || NEW, 'selected': cur ? '' : null }, [ data.baseName(name) ])
+ 			]);
+ 
+-			/* the first WAN's port: its name, no drop-down */
+-			if (cur && (eth.length == 1 || !/^wan\d+$/.test(cur)))
+-				return E('span', {}, [ this.connLabel(cur) ]);
++			/* A dedicated wired WAN can return to LAN even if it is the only uplink. */
++			if (cur && !wan.canBridge(cur))
++				return E('span', { 'data-tip': _('Only a dedicated WAN port can be added to the LAN bridge here.') }, [ this.connLabel(cur) ]);
+ 			return sel;
+ 		};
+ 		const conn = (p) => {
+@@ -1455,7 +1485,8 @@ return view.extend({
+ 		const port = String(s?.device || '').split('.')[0];
+ 		const br = L.toArray(this.bridge()?.ports);
+ 		/* the LAN's only wired port is not offered */
+-		const ports = new Set(this.ports.filter((p) => p == port || !wan.lastLan(p)));
++		const ports = new Set(this.ports.filter((p) => p == port ||
++			(!wan.lastLan(p) && !wan.saved(p) && (!wan.portName(p) || !n || wan.portName(p) == n))));
+ 		if (port) ports.add(port);
+ 
+ 		const { form: f, before } = wanform.build(s, {
+@@ -1880,9 +1911,10 @@ return view.extend({
+ 		put('dns', man6 ? [ v.dns6a, ...list(v.dns6b) ].filter(Boolean) : null);
+ 	},
+ 
+-	remove(n) {
++	remove(n, lan = wan.lanProfile(wan.portOf(n))) {
++		if (!lan) throw new Error(_('Check the saved LAN VLANs before removing this WAN.'));
+ 		wanform.removeExtras(n);
+-		return wan.remove(n, this.ports);
++		return wan.remove(n, this.ports, lan);
+ 	},
+ 
+ 	handleSave: null,
+diff --git a/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/setup.js b/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/setup.js
+index e0a8c06..767057f 100644
+--- a/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/setup.js
++++ b/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/setup.js
+@@ -425,7 +425,8 @@ return view.extend({
+ 		};
+ 
+ 		const guarded = (p) => p && p !== c.wport && this.snap ? vui.wanGuard(this.snap, p) : null;
+-		const ports = new Set(this.portList);
++		const ports = new Set(this.portList.filter((p) => !wan.saved(p) &&
++			(!wan.portName(p) || !c.wan || wan.portName(p) == c.wan['.name'])));
+ 		if (c.wport) ports.add(c.wport);
+ 		const portUp = (p) => this.snap?.ports?.find((x) => x.device === p)?.up;
+ 		const suggestPort = c.wport || Array.from(ports).reverse().filter((p) => !guarded(p))[0] || '';
+@@ -494,7 +495,7 @@ return view.extend({
+ 						address: v.address, netmask: v.netmask, gateway: v.gateway, user: v.user, pass: v.pass,
+ 						dnsmode: v.proto == 'static' ? 'auto' : (c.wdns || c.wan?.peerdns == '0' ? 'manual' : 'auto'),
+ 						dns: v.proto == 'static' ? v.dns : c.wdns,
+-						v6: c.wv6, mtu: c.wan?.mtu || '', name: n || wan.freeName()
++						v6: c.wv6, mtu: c.wan?.mtu || '', name: n || wan.portName(v.port) || wan.freeName()
+ 					}, this.portList);
+ 
+ 					/* a LAN gateway would compete with the new default route */
+diff --git a/packages/luci-app-cortex/tests/wan/run.js b/packages/luci-app-cortex/tests/wan/run.js
+index 7a90b10..3137614 100644
+--- a/packages/luci-app-cortex/tests/wan/run.js
++++ b/packages/luci-app-cortex/tests/wan/run.js
+@@ -1,8 +1,7 @@
+ #!/usr/bin/env node
+ /*
+- * Host unit tests for cortex/wan.js read()/save() of IPv4 over IPv6
+- * (DS-Lite, MAP-E, MAP-T) on WAN connections: uci is an in-memory store, LuCI's baseclass and the VLAN
+- * modules are stubbed; cortex/set.js's put() semantics are copied (an
++ * Host tests for Gateway Ports and IPv4 over IPv6 (DS-Lite, MAP-E, MAP-T).
++ * UCI is an in-memory store. The tests copy cortex/set.js's put() semantics (an
+  * empty value unsets). Addresses are documentation ones (RFC 3849/5737).
+  *
+  *   node run.js
+@@ -16,7 +15,7 @@ const SRC = path.join(__dirname, '../../htdocs/luci-static/resources/cortex/wan.
+ const L = { toArray: (x) => x == null || x === '' ? [] : Array.isArray(x) ? x : String(x).split(/\s+/).filter(Boolean) };
+ 
+ function world(sections) {
+-	const confs = { network: sections.map((s) => Object.assign({}, s)), dhcp: [], firewall: [ { '.name': 'wanzone', '.type': 'zone', name: 'wan', network: [ 'wan' ] } ] };
++	const confs = { network: sections.map((s) => Object.assign({}, s)), dhcp: [], sqm: [], upnpd: [], wireless: [], firewall: [ { '.name': 'wanzone', '.type': 'zone', name: 'wan', network: [ 'wan' ] } ] };
+ 	let nid = 0;
+ 	const find = (c, sid) => confs[c].filter((s) => s['.name'] == sid)[0];
+ 	const uci = {
+@@ -40,9 +39,10 @@ function world(sections) {
+ 		cidr(s) { const ip = L.toArray(s?.ipaddr)[0]; return ip ? (ip.indexOf('/') > 0 ? ip : `${ip}/${this.mask2bits(s.netmask || '255.255.255.0') ?? 24}`) : null; }
+ 	};
+ 	const code = fs.readFileSync(SRC, 'utf8');
+-	const wan = new Function('baseclass', 'uci', 'set', 'vlan', 'vui', 'L', '_', code)({ extend: (o) => o }, uci, set, {}, {}, L, (s) => s);
++	const vlan = new Function('baseclass', fs.readFileSync(path.join(path.dirname(SRC), 'vlan.js'), 'utf8'))({ extend: (o) => o });
++	const wan = new Function('baseclass', 'uci', 'set', 'vlan', 'vui', 'L', '_', code)({ extend: (o) => o }, uci, set, vlan, { io: { ...uci, put: set.put } }, L, (s) => s);
+ 
+-	return { wan, net: (sid) => find('network', sid) || null };
++	return { wan, uci, set, vlan, net: (sid) => find('network', sid) || null };
+ }
+ 
+ let pass = 0, fail = 0;
+@@ -144,5 +144,229 @@ t('new IPv4 over IPv6 connection gets a companion', () => {
+ 	eq([ net('wan').proto, net('wan').tunlink, net('wan6')?.proto, net('wan6')?.device ], [ 'dslite', 'wan6', 'dhcpv6', 'eth1' ], 'new');
+ });
+ 
++/* Render the real Gateway Ports controls with in-memory UCI and a minimal DOM. */
++function gateway(extra = []) {
++	const ports = [ 'eth0', 'eth1' ];
++	const { wan, net, uci, set, vlan } = world([
++		...WAN.map((s) => ({ ...s, device: 'eth0' })),
++		{ '.name': 'br', '.type': 'device', name: 'br-lan', type: 'bridge', ports: [ 'eth1' ] },
++		{ '.name': 'lan', '.type': 'interface', device: 'br-lan', proto: 'static' }, ...extra
++	]);
++	wan.wanZone().network = [ 'wan', 'wan6', 'trm_wwan' ];
++	const extend = (o) => o;
++	const ctx = {
++		ui: { addNotification: () => ctx.warned = true }, uci, wan, set, L, vlan, baseclass: { extend }, view: { extend }, rpc: { declare: () => null },
++		_: (s) => s, vui: { wanGuard: () => null }, confirm: () => ctx.accept,
++		data: { icon: () => '', portTile: () => '', connName: (n) => n, baseName: (n) => n, portLabel: () => 'LAN' },
++		E: (tag, attrs, children) => ({ tag, attrs, children })
++	};
++	const load = (file) => new Function(...Object.keys(ctx), fs.readFileSync(path.join(path.dirname(SRC), file), 'utf8'))(...Object.values(ctx));
++	ctx.wanform = load('wanform.js');
++	const page = load('../view/cortex/set/internet.js');
++	Object.assign(page, { ports, snap: { ports: ports.map((device) => ({ device })) }, tetherAt: Date.now(), list() {} });
++	set.table = (cols, rows) => { ctx.controls = rows.map(cols[1][1]); };
++	set.commit = () => { ctx.saved++; return Promise.resolve(true); };
++	ctx.saved = 0;
++	ctx.accept = true;
++	ctx.render = () => { page.portsBox(); return ctx.controls; };
++	return { wan, net, uci, ctx };
++}
++
++String.prototype.format = function (v) { return this.replace(/%[ds]/, v); };
++t('primary WAN to LAN, cancel, apply and restore DHCP', () => {
++	const { wan, net, ctx } = gateway();
++	const [ first, second ] = ctx.render();
++	eq([ first.tag, second.tag ], [ 'select', 'select' ], 'both selectors');
++	const target = { value: '-' };
++	ctx.accept = false;
++	first.attrs.change({ target });
++	eq([ target.value, ctx.saved, net('br').ports ], [ 'wan', 0, [ 'eth1' ] ], 'cancel');
++	ctx.accept = true;
++	first.attrs.change({ target: { value: '-' } });
++	eq([ ctx.saved, net('wan'), net('wan6'), net('br').ports ], [ 1, null, null, [ 'eth1', 'eth0' ] ], 'LAN');
++	eq(wan.wanZone().network, [ 'trm_wwan' ], 'repeater preserved');
++	ctx.render()[0].attrs.change({ target: { value: '+' } });
++	eq([ ctx.saved, net('wan').proto, net('wan6').proto, net('br').ports ], [ 2, 'dhcp', 'dhcpv6', [ 'eth1' ] ], 'WAN');
++	eq(wan.wanZone().network, [ 'trm_wwan', 'wan', 'wan6' ], 'zone');
++});
++
++t('last LAN cannot become WAN without a LAN access point', () => {
++	const { net, ctx } = gateway();
++	const target = { value: '+' };
++	ctx.render()[1].attrs.change({ target });
++	eq([ ctx.warned, ctx.saved, target.value, net('br').ports ], [ true, 0, '', [ 'eth1' ] ], 'no lockout');
++});
++
++t('WAN 2 keeps its port when the primary returns to LAN', () => {
++	const { wan, net, ctx } = gateway([ { '.name': 'wan2', '.type': 'interface', device: 'eth1', proto: 'dhcp' } ]);
++	wan.wanZone().network.push('wan2');
++	delete net('br').ports;
++	ctx.render()[0].attrs.change({ target: { value: '-' } });
++	eq([ net('br').ports, net('wan2').device, wan.wanZone().network ], [ [ 'eth0' ], 'eth1', [ 'trm_wwan', 'wan2' ] ], 'other WAN');
++});
++
++t('remove passthrough on a named VLAN and return its physical parent', () => {
++	const { net, uci, ctx } = gateway([ { '.name': 'tag', '.type': 'device', name: 'isp', type: '8021q', ifname: 'eth0', vid: '20' } ]);
++	net('wan').device = net('wan6').device = 'isp';
++	net('wan6').cortex_v6pass = '1';
++	for (const n of [ 'lan', 'wan6' ]) {
++		uci.add('dhcp', 'dhcp', n);
++		uci.set('dhcp', n, 'interface', n);
++		uci.set('dhcp', n, 'ra', 'relay');
++	}
++	uci.set('dhcp', 'wan6', 'master', '1');
++	ctx.render()[0].attrs.change({ target: { value: '-' } });
++	eq([ net('br').ports, uci.get('dhcp', 'lan', 'ra'), uci.get('dhcp', 'wan6', 'master') ],
++		[ [ 'eth1', 'eth0' ], 'server', undefined ], 'bridge and relay');
++	ctx.render()[0].attrs.change({ target: { value: '+' } });
++	eq([ net('wan').device, net('wan6').device, uci.get('dhcp', 'lan', 'ra'), uci.get('dhcp', 'wan6', 'master') ],
++		[ 'isp', 'isp', 'relay', '1' ], 'restore VLAN and relay');
++});
++
++t('shared physical port stays protected', () => {
++	const { ctx } = gateway([ { '.name': 'other', '.type': 'interface', device: 'eth0.22', proto: 'static' } ]);
++	eq(ctx.render()[0].tag, 'span', 'shared port');
++});
++
++t('filtered bridge gets the new untagged LAN member and releases it again', () => {
++	const { ctx, net } = gateway([ { '.name': 'v1', '.type': 'bridge-vlan', device: 'br-lan', vlan: '1', ports: [ 'eth1:u*' ] } ]);
++	net('lan').device = 'br-lan.1';
++	ctx.render()[0].attrs.change({ target: { value: '-' } });
++	eq(net('v1').ports, [ 'eth1:u*', 'eth0:u*' ], 'VLAN join');
++	ctx.render()[0].attrs.change({ target: { value: '+' } });
++	eq(net('v1').ports, [ 'eth1:u*' ], 'VLAN leave');
++});
++
++t('both saved connections retain fixed identities even when WAN 2 is the only uplink', () => {
++	const { ctx, wan, net, uci } = gateway();
++	const change = (i, value) => ctx.render()[i].attrs.change({ target: { value } });
++	Object.assign(net('wan'), { proto: 'pppoe', username: 'test', password: "test'pass", device: 'eth0.42', mtu: '1500', dns: [ '192.0.2.1', '192.0.2.2' ] });
++	net('wan6').device = '@wan';
++	const original = JSON.stringify(net('wan'));
++	uci.add('sqm', 'queue', 'queue');
++	uci.set('sqm', 'queue', 'interface', 'pppoe-wan');
++	uci.set('sqm', 'queue', 'enabled', '1');
++	uci.add('upnpd', 'upnpd', 'config');
++	uci.set('upnpd', 'config', 'external_iface', 'wan');
++	change(0, '-');
++	eq(uci.get('sqm', 'queue', 'enabled'), '0', 'queue paused');
++	eq(ctx.render().map((x) => x.children[1].children[0]), [ 'wan', 'wan2' ], 'fixed names');
++	change(1, '+');
++	eq([ net('wan'), net('wan2').device, net('wan26').device ], [ null, 'eth1', 'eth1' ], 'WAN 2 alone');
++	net('wan2').hostname = 'second';
++	change(1, '-');
++	eq(wan.freeName(), 'wan3', 'both reserved');
++	change(0, '+');
++	eq(JSON.stringify(net('wan')), original, 'custom PPPoE profile');
++	eq([ net('wan6').device, uci.get('sqm', 'queue', 'enabled'), uci.get('upnpd', 'config', 'external_iface') ], [ '@wan', '1', 'wan' ], 'extras');
++	/* Keep eth0 on LAN for the last-LAN safeguard. */
++	change(0, '-');
++	change(1, '+');
++	eq([ net('wan2').hostname, net('wan2').device, net('wan') ], [ 'second', 'eth1', null ], 'WAN 2 restored');
++});
++
++t('missing, invalid and conflicting backups leave LAN untouched', () => {
++	for (const situation of [ 'missing', 'invalid', 'collision', 'wrong-port' ]) {
++		const { ctx, wan, uci, net } = gateway();
++		ctx.render()[0].attrs.change({ target: { value: '-' } });
++		if (situation == 'missing') uci.remove('network', 'cortex_saved_eth0');
++		if (situation == 'invalid') wan.saved('eth0').profile = '{';
++		if (situation == 'collision') uci.add('network', 'interface', 'wan6');
++		if (situation == 'wrong-port') wan.saved('eth0').connection = 'wan2';
++		const before = JSON.stringify(uci.sections('network'));
++		ctx.render()[0].attrs.change({ target: { value: '+' } });
++		eq([ ctx.warned, ctx.saved, net('wan'), JSON.stringify(uci.sections('network')) ], [ true, 1, null, before ], situation);
++	}
++});
++
++t('WAN 2 with lost backup cannot silently become DHCP', () => {
++	const { ctx, uci, net } = gateway();
++	for (const [ i, value ] of [ [ 0, '-' ], [ 1, '+' ], [ 1, '-' ] ])
++		ctx.render()[i].attrs.change({ target: { value } });
++	uci.remove('network', 'cortex_saved_eth1');
++	ctx.render()[1].attrs.change({ target: { value: '+' } });
++	eq([ ctx.warned, ctx.saved, net('wan2') ], [ true, 3, null ], 'no fallback');
++});
++
++function lanPorts() {
++	const g = gateway([
++		{ '.name': 'iot', '.type': 'interface', device: 'br-lan.20', proto: 'static' },
++		{ '.name': 'def', '.type': 'bridge-vlan', device: 'br-lan', vlan: '1', ports: [] },
++		{ '.name': 'things', '.type': 'bridge-vlan', device: 'br-lan', vlan: '20', ports: [ 'eth1:u*' ] }
++	]);
++	g.net('lan').device = 'br-lan.1';
++	g.net('br').cortex_tagged = [ 'eth1:none' ];
++	g.change = (i, value) => g.ctx.render()[i].attrs.change({ target: { value } });
++	g.change(0, '-');
++	return g;
++}
++
++t('two independent LAN profiles, Custom stays explicit when a VLAN is added', () => {
++	const { change, net, uci } = lanPorts();
++	eq(net('things').ports, [ 'eth1:u*', 'eth0:t' ], 'first LAN use defaults');
++	net('br').cortex_tagged = [ 'eth1:none', 'eth0:custom' ];
++	change(0, '+');
++	eq(net('things').ports, [ 'eth1:u*' ], 'other access port untouched');
++	uci.add('network', 'interface', 'guest');
++	uci.set('network', 'guest', 'device', 'br-lan.30');
++	uci.add('network', 'bridge-vlan', 'guests');
++	uci.set('network', 'guests', 'device', 'br-lan');
++	uci.set('network', 'guests', 'vlan', '30');
++	change(0, '-');
++	eq(net('def').ports, [ 'eth0:u*' ], 'native default');
++	eq(net('things').ports, [ 'eth1:u*', 'eth0:t' ], 'custom tagged list');
++	eq(net('guests').ports, undefined, 'custom excludes later VLAN');
++	eq(net('br').cortex_tagged, [ 'eth1:none', 'eth0:custom' ], 'both modes');
++	change(1, '+');
++	net('iot').device = 'br-lan.25';
++	net('things').vlan = '25';
++	change(1, '-');
++	eq(net('things').ports, [ 'eth0:t', 'eth1:u*' ], 'native follows IoT renumbering');
++	eq(net('def').ports, [ 'eth0:u*' ], 'no default LAN access on eth1');
++	eq(net('br').cortex_tagged, [ 'eth0:custom', 'eth1:none' ], 'independent modes');
++});
++
++t('tagged only, unmanaged LuCI flags and later profile edits survive cycles', () => {
++	const { change, net, uci } = lanPorts();
++	net('def').ports = [];
++	uci.add('network', 'bridge-vlan', 'raw');
++	Object.assign(net('raw'), { device: 'br-lan', vlan: '90', ports: [ 'eth0:t' ] });
++	net('br').cortex_tagged = [ 'eth0:custom', 'eth1:none' ];
++	change(0, '+');
++	eq(net('raw').ports, undefined, 'unmanaged membership removed');
++	change(0, '-');
++	eq(net('raw').ports, [ 'eth0:t' ], 'unmanaged restored');
++	eq(net('def').ports, undefined, 'tagged only');
++	net('def').ports = [ 'eth0:u*' ];
++	net('things').ports = [ 'eth1:u*' ];
++	net('br').cortex_tagged = [ 'eth0:none', 'eth1:none' ];
++	change(0, '+');
++	change(0, '-');
++	eq(net('def').ports, [ 'eth0:u*' ], 'latest native');
++	eq(net('things').ports, [ 'eth1:u*' ], 'latest block all');
++});
++
++t('Allow All picks up networks created while the port was WAN', () => {
++	const { change, net, uci } = lanPorts();
++	change(0, '+');
++	uci.add('network', 'interface', 'guest');
++	uci.set('network', 'guest', 'device', 'br-lan.30');
++	uci.add('network', 'bridge-vlan', 'guests');
++	Object.assign(net('guests'), { device: 'br-lan', vlan: '30' });
++	change(0, '-');
++	eq(net('guests').ports, [ 'eth0:t' ], 'Allow All includes new network');
++	eq(net('br').cortex_tagged, [ 'eth1:none', 'eth0:all' ], 'other port remains restricted');
++});
++
++t('missing native network keeps WAN active without staging a partial change', () => {
++	const { change, net, ctx, uci } = lanPorts();
++	change(1, '+');
++	uci.remove('network', 'iot');
++	const before = JSON.stringify(uci.sections('network'));
++	change(1, '-');
++	eq([ ctx.warned, net('wan2').device, ctx.saved, JSON.stringify(uci.sections('network')) ],
++		[ true, 'eth1', 2, before ], 'no accidental default LAN');
++});
++
+ console.log(`${pass} passed, ${fail} failed`);
+ process.exit(fail ? 1 : 0);

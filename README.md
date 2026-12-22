@@ -54,6 +54,16 @@ Open-source firmware for the **GL.iNet Beryl AX (GL-MT3000)** travel router: Ope
 - Root password with a strength bar, SSH, scheduled restart, LED colour and night mode
 - Full LuCI and a root web terminal (LAN, Tailscale and your DDNS name)
 
+## Using the 2.5 GbE port for LAN
+
+In builds from this fork, open **Settings → Internet → Gateway Ports**. Disconnect the upstream cable from `eth0` before selecting **LAN** so the upstream network cannot reach your LAN. Confirm the change from Wi-Fi or the other LAN port. Both ports can now serve LAN clients. Internet access requires another uplink, such as a Wi-Fi repeater or USB tethering.
+
+The dropdown offers **WAN** on `eth0` and **WAN 2** on `eth1`, regardless of which uplink is active. Both ports use the same `br-lan` bridge in LAN mode.
+
+Switching to LAN saves that port’s WAN profile in `/etc/config/network`, including any ISP credentials. Switching back restores the profile. If the saved settings cannot be restored, the port stays on LAN. Only the first use of `eth1` as WAN 2 creates a new DHCP connection. Ports shared by multiple interfaces may require manual configuration in LuCI.
+
+With VLAN filtering enabled, each port remembers its own native VLAN and tagged VLAN settings. On first use, a LAN port gets the default network untagged and **Allow All** for tagged networks. **Custom** keeps only the selected networks, while **Allow All** also includes new networks. If a saved VLAN is missing or filtering was disabled, the switch back to LAN stops so you can check the bridge configuration.
+
 ## Screenshots
 
 | | |
