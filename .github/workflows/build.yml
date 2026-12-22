@@ -93,9 +93,15 @@ jobs:
           node src/packages/luci-app-cortex/tests/wan/run.js
           node src/packages/luci-app-cortex/tests/vlan/run.js
       - name: Build firmware
-        # the version stamp is this repository's tag (the same numbers as the Beryl 7's)
+        # The shared source's VERSION can lag its tag. Stamp this fork's version.
         run: |
-          [ "$GITHUB_REF_TYPE" = tag ] && export RELEASE="$GITHUB_REF_NAME"
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            RELEASE="$GITHUB_REF_NAME"
+          else
+            RELEASE="v$(tr -d '[:space:]' < VERSION)"
+          fi
+          [[ "$RELEASE" =~ ^v[0-9]+(\.[0-9]+)*$ ]] || exit 1
+          export RELEASE
           bash src/ci/build.sh
       # (from main only: another branch's or a tag's cache is of no use to the next
       # release, and pushed the useful ones out: 10 GB in all)
