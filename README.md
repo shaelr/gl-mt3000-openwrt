@@ -87,9 +87,9 @@ GitHub Actions checks the [author’s latest stable Beryl AX release](https://gi
 
 For a newer version, the workflow reads the upstream release’s source tag and OpenWrt version, resolves the exact [shared source](https://github.com/misal1337/gl-mt3600be-openwrt) commit and applies `patches/gateway-ports.patch`. It runs the port and VLAN tests, builds the firmware, checks the checksum and runs the QEMU smoke test. Only after success does it push `VERSION`, `SOURCE`, `SOURCE_COMMIT` and `OPENWRT` to `main`. The fork keeps its own workflow, documentation and patches.
 
-Download the firmware and SHA256SUMS from the successful run’s **Artifacts** section. Publishing a release and installing firmware remain manual. The router’s dashboard updater still points to the original author and can replace the custom controls.
+After the WAN, VLAN, access point and QEMU tests pass and the update lands on main, Actions publishes the tested firmware and `SHA256SUMS` to [Releases](../../releases). The tag points to the new fork commit. Routine rebuilds do not publish. Installation remains manual. The router’s dashboard updater still points to the original author and can replace the custom controls.
 
-If a check fails, inspect the failing step in Actions. The next hourly check retries the latest stable release. If the patch no longer applies, adapt it to the new shared source before retrying. No personal token is required.
+If publication fails after main advances, use **Re-run failed jobs** on that run to resume with the same artifact. Existing public releases are never overwritten. For failures before main advances, the next hourly check retries the latest stable release. If the patch no longer applies, adapt it to the new shared source before retrying. No personal token is required.
 
 ## Credits
 

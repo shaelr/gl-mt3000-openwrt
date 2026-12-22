@@ -40,7 +40,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          python3 -B ci/test_upstream.py
+          python3 -B -m unittest discover -s ci
           python3 -B ci/upstream.py
 
   # Every night: has OpenWrt's branch moved, or what we compile? Then the firmware
@@ -140,6 +140,7 @@ jobs:
         run: |
           node src/packages/luci-app-cortex/tests/wan/run.js
           node src/packages/luci-app-cortex/tests/vlan/run.js
+          node src/packages/luci-app-cortex/tests/ap/run.js
       - name: Build firmware
         # The shared source's VERSION can lag its tag. Stamp this fork's version.
         run: |
@@ -210,6 +211,8 @@ jobs:
         run: cd src && bash ci/smoke.sh ../art/packages
 
   update:
+    outputs:
+      commit: ${{ steps.record.outputs.commit }}
     needs: [upstream, smoke]
     if: needs.upstream.outputs.update == 'true' && github.ref == 'refs/heads/main'
     permissions:
@@ -220,6 +223,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
       - name: Record tested pins on main
+        id: record
         env:
           VERSION: ${{ needs.upstream.outputs.version }}
           SOURCE: ${{ needs.upstream.outputs.source }}
@@ -235,7 +239,32 @@ jobs:
           git add VERSION SOURCE SOURCE_COMMIT OPENWRT
           git commit -m "Update Beryl AX to NeoPhoenix v$VERSION (OpenWrt $OPENWRT)"
           git push origin HEAD:refs/heads/main
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           echo "Updated main to v$VERSION. Download berylax-neophoenix-$GITHUB_RUN_NUMBER from this run." >> "$GITHUB_STEP_SUMMARY"
+
+  publish:
+    needs: [upstream, update, smoke]
+    if: success() && needs.upstream.outputs.update == 'true' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: berylax-neophoenix-${{ github.run_number }}
+          path: art
+      - name: Verify and publish the tested firmware
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.upstream.outputs.version }}
+          OPENWRT: ${{ needs.upstream.outputs.openwrt }}
+          COMMIT: ${{ needs.update.outputs.commit }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: python3 -B ci/publish.py
 
   draft:
     needs: smoke
