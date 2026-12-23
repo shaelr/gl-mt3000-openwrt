@@ -37,6 +37,23 @@ jobs:
           python3 -B -m unittest discover -s ci
           python3 -B ci/upstream.py
 
+  sync-mt3000:
+    needs: upstream
+    # Only checks with no firmware update reach this job. Leave main alone
+    # while a release is being built, tested or published.
+    if: github.ref == 'refs/heads/main' && needs.upstream.outputs.update == 'false'
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Merge MT3000 history while preserving the fork tree
+        run: |
+          git fetch --no-tags https://github.com/misal1337/gl-mt3000-openwrt.git refs/heads/main
+          bash ci/sync-mt3000.sh
+
   check:
     needs: upstream
     if: needs.upstream.outputs.update == 'true' || (github.event_name == 'workflow_dispatch' && !inputs.check_upstream)
