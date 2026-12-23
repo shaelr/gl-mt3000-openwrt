@@ -62,6 +62,22 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(self.run_release(), 'url')
         self.assertEqual(self.writes, ['create', 'upload', 'upload', 'publish'])
 
+    @patch('publish.time.sleep')
+    def test_delayed_draft(self, sleep):
+        lookup = publish.release_for
+        with patch.object(publish, 'release_for', side_effect=[None, None, None, unittest.mock.DEFAULT],
+                          wraps=lookup):
+            self.assertEqual(self.run_release(), 'url')
+        self.assertEqual(sleep.call_count, 2)
+        self.assertEqual(self.writes, ['create', 'upload', 'upload', 'publish'])
+
+    @patch('publish.time.sleep')
+    def test_invisible_draft(self, sleep):
+        with patch.object(publish, 'release_for', return_value=None):
+            self.assertRaisesRegex(ValueError, 'Could not verify draft', self.run_release)
+        self.assertEqual(sleep.call_count, 4)
+        self.assertEqual(self.writes, ['create'])
+
     def test_resume(self):
         self.run_release()
         self.release['draft'] = True

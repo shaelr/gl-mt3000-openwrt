@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import time
 
 IMAGE = 'berylax-neophoenix-sysupgrade.bin'
 
@@ -73,8 +74,15 @@ SHA-256: `{expected[IMAGE][7:]}`
     if not release:
         gh('release', 'create', tag, '--draft', '--target', commit, '--notes', notes,
            '--title', f'NeoPhoenix {tag} for the Beryl AX (GL-MT3000)')
-        release = release_for(tag)
-    if not release or not release['draft'] or marker not in release['body'] or release['target_commitish'] != commit:
+        # GitHub may take a few seconds to list a new draft. Retry only
+        # the read, never creation or a mismatched release.
+        for delay in (0, 2, 4, 8, 16):
+            if delay:
+                time.sleep(delay)
+            release = release_for(tag)
+            if release:
+                break
+    if not release or release['prerelease'] or not release['draft'] or marker not in release['body'] or release['target_commitish'] != commit:
         raise ValueError('Could not verify draft')
     assets = {a['name']: a['digest'] for a in release['assets']}
     for name in expected:
