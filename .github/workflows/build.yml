@@ -1,13 +1,7 @@
 name: build
-# NeoPhoenix for the Beryl AX is built from the Beryl 7 repository's source
-# (one source, two images): SOURCE_COMMIT pins the shared code. A tag here makes
-# a draft release with the Beryl AX image.
 on:
-  push:
-    tags: [ "v*" ]
   schedule:
-    - cron: "17 0-19,21-23 * * *"
-    - cron: "17 20 * * *"
+    - cron: "17 * * * *"
   workflow_dispatch:
     inputs:
       check_upstream:
@@ -43,22 +37,15 @@ jobs:
           python3 -B -m unittest discover -s ci
           python3 -B ci/upstream.py
 
-  # Every night: has OpenWrt's branch moved, or what we compile? Then the firmware
-  # is built and tested on it, and the work directory saved from main: the only
-  # cache every release tag can use (a tag's own cache is for that tag alone).
-  # So a release compiles only what changed, and an OpenWrt update that breaks
-  # something shows before a release, not in it.
   check:
     needs: upstream
-    # Retain the nightly cache check at 20:17 UTC. New releases always build.
-    if: needs.upstream.outputs.update == 'true' || (!inputs.check_upstream && (github.event_name != 'schedule' || github.event.schedule == '17 20 * * *'))
+    if: needs.upstream.outputs.update == 'true' || (github.event_name == 'workflow_dispatch' && !inputs.check_upstream)
     runs-on: ubuntu-24.04
     outputs:
       sha: ${{ steps.pin.outputs.sha }}
       openwrt: ${{ steps.pin.outputs.openwrt }}
       version: ${{ steps.pin.outputs.version }}
       key: ${{ steps.k.outputs.key }}
-      build: ${{ needs.upstream.outputs.update == 'true' || github.event_name != 'schedule' || steps.have.outputs.cache-hit != 'true' }}
     steps:
       - uses: actions/checkout@v5
       - name: Select firmware inputs
@@ -88,19 +75,11 @@ jobs:
           esac
           [ -n "$rev" ] || { echo "no OpenWrt revision"; exit 1; }
           echo "key=work-$OPENWRT-$rev-${WIFI:-own}-${{ hashFiles('patches/*.patch', 'src/ci/build.sh', 'src/packages-snapshot/**', 'src/packages/*/Makefile') }}" | tee -a "$GITHUB_OUTPUT"
-      - name: Is there one already?
-        id: have
-        uses: actions/cache/restore@v6
-        with:
-          path: src/work
-          key: ${{ steps.k.outputs.key }}
-          lookup-only: true
 
   firmware:
     env:
       OPENWRT: ${{ needs.check.outputs.openwrt }}
     needs: check
-    if: needs.check.outputs.build == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 300
     steps:
@@ -151,11 +130,7 @@ jobs:
           FIRMWARE_VERSION: ${{ needs.check.outputs.version }}
         # The shared source's VERSION can lag its tag. Stamp this fork's version.
         run: |
-          if [ "$GITHUB_REF_TYPE" = tag ]; then
-            RELEASE="$GITHUB_REF_NAME"
-          else
-            RELEASE="v$FIRMWARE_VERSION"
-          fi
+          RELEASE="v$FIRMWARE_VERSION"
           [[ "$RELEASE" =~ ^v[0-9]+(\.[0-9]+)*$ ]] || exit 1
           export RELEASE
           bash src/ci/build.sh
@@ -277,28 +252,3 @@ jobs:
           COMMIT: ${{ needs.update.outputs.commit }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: python3 -B ci/publish.py
-
-  draft:
-    needs: smoke
-    if: startsWith(github.ref, 'refs/tags/v')
-    permissions:
-      contents: write
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/download-artifact@v8
-        with:
-          name: berylax-neophoenix-${{ github.run_number }}
-          path: src/out
-      - name: Draft release (tags only)
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then exit 0; fi
-          sha=$(cut -d' ' -f1 src/out/SHA256SUMS)
-          git fetch -q --force origin "refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME"
-          changes=$(git tag -l --format='%(contents)' "$GITHUB_REF_NAME")
-          sed -e "s|__SHA256__|$sha|" -e "s|__OPENWRT__|$(cat src/out/OPENWRT)|" docs/release-notes.md > notes.md
-          awk -v c="${changes:-See the commit history.}" '{ if ($0 == "__CHANGES__") print c; else print }' notes.md > notes2.md
-          gh release create "$GITHUB_REF_NAME" --draft --title "NeoPhoenix $GITHUB_REF_NAME for the Beryl AX (GL-MT3000)" \
-            --notes-file notes2.md src/out/berylax-neophoenix-sysupgrade.bin src/out/SHA256SUMS
