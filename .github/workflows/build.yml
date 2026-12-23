@@ -113,8 +113,8 @@ jobs:
           path: src
           persist-credentials: false
           fetch-depth: 0
-      - name: Apply Beryl AX port changes
-        run: git -C src apply ../patches/gateway-ports.patch
+      - name: Apply Beryl AX port and updater changes
+        run: git -C src apply ../patches/gateway-ports.patch ../patches/fork-updater.patch
       - name: Free disk space
         run: |
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup \
@@ -152,6 +152,7 @@ jobs:
           [[ "$RELEASE" =~ ^v[0-9]+(\.[0-9]+)*$ ]] || exit 1
           export RELEASE
           bash src/ci/build.sh
+          python3 -B ci/check_updater.py src
           cd src/out
           test "$(cat RELEASE)" = "$RELEASE"
           sha256sum -c SHA256SUMS
@@ -199,8 +200,8 @@ jobs:
         with:
           name: berylax-neophoenix-${{ github.run_number }}
           path: art
-      - name: Apply Beryl AX port changes
-        run: git -C src apply ../patches/gateway-ports.patch
+      - name: Apply Beryl AX port and updater changes
+        run: git -C src apply ../patches/gateway-ports.patch ../patches/fork-updater.patch
       - name: KVM and QEMU
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules

@@ -1,0 +1,26 @@
+diff --git a/packages/cortex-update/files/cortex-update.config b/packages/cortex-update/files/cortex-update.config
+index a5791f1..881a5ef 100644
+--- a/packages/cortex-update/files/cortex-update.config
++++ b/packages/cortex-update/files/cortex-update.config
+@@ -10,7 +10,7 @@ config settings 'settings'
+ 	# (the same default as DEFAULT_TIME in /usr/share/ucode/cortex/update.uc)
+ 	option time '03:00'
+ 	# owner/name of the GitHub repository with the releases (default: this
+-	# router's own, misal1337/gl-mt3600be-openwrt, misal1337/gl-mt3000-openwrt, saptarshibarat/gl-mt6000-openwrt or misal1337/gl-be10000-openwrt)
++	# router's own, misal1337/gl-mt3600be-openwrt, shaelr/gl-mt3000-openwrt, saptarshibarat/gl-mt6000-openwrt or misal1337/gl-be10000-openwrt)
+ 	#option repo ''
+ 	# "Later" in the web UI: no popup for this release tag
+ 	#option dismissed ''
+diff --git a/packages/cortex-update/files/lib/cortex/update.uc b/packages/cortex-update/files/lib/cortex/update.uc
+index 0a41b30..c093b18 100644
+--- a/packages/cortex-update/files/lib/cortex/update.uc
++++ b/packages/cortex-update/files/lib/cortex/update.uc
+@@ -21,7 +21,7 @@ export const DEVICES = {
+ 	'glinet,gl-mt3600be': { name: 'Beryl 7', asset: 'beryl7-neophoenix-sysupgrade.bin',
+ 		old: [ 'beryl7-cortex-sysupgrade.bin' ], repo: 'misal1337/gl-mt3600be-openwrt' },
+ 	'glinet,gl-mt3000': { name: 'Beryl AX', asset: 'berylax-neophoenix-sysupgrade.bin',
+-		old: [], repo: 'misal1337/gl-mt3000-openwrt' },
++		old: [], repo: 'shaelr/gl-mt3000-openwrt' },
+ 	'glinet,gl-mt6000': { name: 'Flint 2', asset: 'flint2-neophoenix-sysupgrade.bin',
+ 		old: [], repo: 'saptarshibarat/gl-mt6000-openwrt' },
+ 	'glinet,gl-be10000': { name: 'Slate 7 Pro', asset: 'slate7pro-neophoenix-sysupgrade.bin',

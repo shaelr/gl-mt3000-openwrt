@@ -48,7 +48,7 @@ def publish(folder, tag, openwrt, commit, run):
 
 This build includes [NeoPhoenix {tag}](https://github.com/misal1337/gl-mt3000-openwrt/releases/tag/{tag}) and the fork’s Gateway Ports controls. Each port remembers its WAN settings and LAN VLAN profile.
 
-Back up your configuration, then use **Settings → Updates → Install from File** to upload `{IMAGE}`. The built-in online updater still checks the original author’s releases.
+Back up your configuration, then use **Settings → Updates → Install from File** to upload `{IMAGE}`. After installation, the dashboard checks this fork’s releases by default. An explicit repository override takes precedence.
 
 [Build and QEMU tests]({run}) passed. Automated checks do not cover physical router hardware.
 

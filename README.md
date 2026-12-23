@@ -79,15 +79,15 @@ With VLAN filtering enabled, each port remembers its own native VLAN and tagged 
 2. From GL.iNet firmware: hold **Reset** while powering on until the LED flashes blue 6 times and turns solid white, set your PC to **192.168.1.2/24**, open **http://192.168.1.1** and upload the file.
 3. Open **https://192.168.8.1** and set a password.
 
-Later updates install from the dashboard. Recovery and going back to GL.iNet firmware: [docs/recovery.md](docs/recovery.md).
+Builds that include `patches/fork-updater.patch` check [this fork’s releases](https://github.com/shaelr/gl-mt3000-openwrt/releases) by default. The original v2.23 release still checks upstream. Use **Settings → Updates → Install from File** once to switch to a build with the new default. An explicitly configured `cortex-update.settings.repo` overrides the default. Recovery and going back to GL.iNet firmware: [docs/recovery.md](docs/recovery.md).
 
 ## How this repository works
 
 GitHub Actions checks the [author’s latest stable Beryl AX release](https://github.com/misal1337/gl-mt3000-openwrt/releases/latest) hourly. To check immediately, open [Actions → build](../../actions/workflows/build.yml), choose **Run workflow** on `main` and select **Check for a new stable Beryl AX release**. Leave it unchecked to rebuild the current version.
 
-For a newer version, the workflow reads the upstream release’s source tag and OpenWrt version, resolves the exact [shared source](https://github.com/misal1337/gl-mt3600be-openwrt) commit and applies `patches/gateway-ports.patch`. It runs the port and VLAN tests, builds the firmware, checks the checksum and runs the QEMU smoke test. Only after success does it push `VERSION`, `SOURCE`, `SOURCE_COMMIT` and `OPENWRT` to `main`. The fork keeps its own workflow, documentation and patches.
+For a newer version, the workflow reads the upstream release’s source tag and OpenWrt version, resolves the exact [shared source](https://github.com/misal1337/gl-mt3600be-openwrt) commit and applies the port and updater patches under `patches/`. It runs the port and VLAN tests, builds the firmware, checks the checksum and runs the QEMU smoke test. Only after success does it push `VERSION`, `SOURCE`, `SOURCE_COMMIT` and `OPENWRT` to `main`. The fork keeps its own workflow, documentation and patches.
 
-After the WAN, VLAN, access point and QEMU tests pass and the update lands on main, Actions publishes the tested firmware and `SHA256SUMS` to [Releases](../../releases). The tag points to the new fork commit. Routine rebuilds do not publish. Installation remains manual. The router’s dashboard updater still points to the original author and can replace the custom controls.
+After the WAN, VLAN, access point and QEMU tests pass and the update lands on main, Actions publishes the tested firmware and `SHA256SUMS` to [Releases](../../releases). The tag points to the new fork commit. Routine rebuilds do not publish. Publishing does not change the router’s automatic installation preference. Automatic installation remains opt-in.
 
 If publication fails after main advances, use **Re-run failed jobs** on that run to resume with the same artifact. Existing public releases are never overwritten. For failures before main advances, the next hourly check retries the latest stable release. If the patch no longer applies, adapt it to the new shared source before retrying. No personal token is required.
 
