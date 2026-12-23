@@ -1,11 +1,10 @@
-"""Resolve the latest stable Beryl AX release without executing upstream code."""
+"""Resolve the latest stable MT3600BE source release without executing upstream code."""
 import json
 import os
 from pathlib import Path
 import re
 import subprocess
 
-AX = 'misal1337/gl-mt3000-openwrt'
 SHARED = 'misal1337/gl-mt3600be-openwrt'
 
 
@@ -24,29 +23,22 @@ def version(value):
 
 
 def resolve(current):
-    release = api(f'{AX}/releases/latest')
+    release = api(f'{SHARED}/releases/latest')
     tag = release['tag_name']
     if release['draft'] or release['prerelease'] or not tag.startswith('v'):
         raise ValueError('Expected a stable v-prefixed release')
     if version(tag[1:]) <= version(current):
         return None
-    commit = api(f'{AX}/commits/{tag}')['sha']
-
-    def read(name):
-        return api(f'{AX}/contents/{name}?ref={commit}', raw=True)
-
-    source = read('SOURCE')
-    if read('VERSION') != tag[1:] or not re.fullmatch(r'v[0-9]+(?:\.[0-9]+)+', source):
-        raise ValueError('Upstream VERSION or SOURCE needs review')
-    workflow = read('.github/workflows/build.yml')
-    matches = re.findall(r"""^  OPENWRT: *["']?([0-9.]+)["']? *$""", workflow, re.M)
-    if len(matches) != 1 or not re.search(r'^  DEVICE: +berylax *$', workflow, re.M):
-        raise ValueError('Review the upstream Beryl AX build configuration')
-    version(matches[0])
-    sha = api(f'{SHARED}/commits/{source}')['sha']
+    # Use the release tag as the version. The shared VERSION file can lag it.
+    sha = api(f'{SHARED}/commits/refs/tags/{tag}')['sha']
     if not re.fullmatch('[0-9a-f]{40}', sha):
         raise ValueError('Invalid source commit')
-    return dict(version=tag[1:], source=source, sha=sha, openwrt=matches[0])
+    build = api(f'{SHARED}/contents/ci/build.sh?ref={sha}', raw=True)
+    defaults = re.findall(r'^VER=\$\{OPENWRT:-([0-9.]+)\}$', build, re.M)
+    if len(defaults) != 1 or 'berylax' not in build or 'PROFILE=glinet_gl-mt3000' not in build:
+        raise ValueError('Review shared OpenWrt defaults and GL-MT3000 support')
+    version(defaults[0])
+    return dict(version=tag[1:], source=tag, sha=sha, openwrt=defaults[0])
 
 
 if __name__ == '__main__':

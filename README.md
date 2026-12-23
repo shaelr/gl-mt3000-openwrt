@@ -83,9 +83,9 @@ Builds that include `patches/fork-updater.patch` check [this fork’s releases](
 
 ## How this repository works
 
-GitHub Actions checks the [author’s latest stable Beryl AX release](https://github.com/misal1337/gl-mt3000-openwrt/releases/latest) hourly. To check immediately, open [Actions → build](../../actions/workflows/build.yml), choose **Run workflow** on `main` and select **Check for a new stable Beryl AX release**. Leave it unchecked to rebuild the current version.
+GitHub Actions checks the [latest stable MT3600BE source release](https://github.com/misal1337/gl-mt3600be-openwrt/releases/latest) hourly. To check immediately, open [Actions → build](../../actions/workflows/build.yml), choose **Run workflow** on `main` and select **Check for a new stable MT3600BE source release**. Leave it unchecked to rebuild the current version.
 
-For a newer version, the workflow reads the upstream release’s source tag and OpenWrt version, resolves the exact [shared source](https://github.com/misal1337/gl-mt3600be-openwrt) commit and applies the port and updater patches under `patches/`. It runs the port and VLAN tests, builds the firmware, checks the checksum and runs the QEMU smoke test. Only after success does it push `VERSION`, `SOURCE`, `SOURCE_COMMIT` and `OPENWRT` to `main`. The fork keeps its own workflow, documentation and patches.
+The fork follows the shared release tag exactly. Untagged commits do not bump its version. For a newer release, Actions pins the tagged source commit, reads the OpenWrt default from its build script, selects the GL-MT3000 profile and applies the port and updater patches under `patches/`. It runs the port and VLAN tests, builds the firmware, checks the checksum and runs the QEMU smoke test. Only after success does it push `VERSION`, `SOURCE`, `SOURCE_COMMIT` and `OPENWRT` to `main`. The fork keeps its own workflow, documentation and patches.
 
 After the WAN, VLAN, access point and QEMU tests pass and the update lands on main, Actions publishes the tested firmware and `SHA256SUMS` to [Releases](../../releases). The tag points to the new fork commit. Routine rebuilds do not publish. Publishing does not change the router’s automatic installation preference. Automatic installation remains opt-in.
 

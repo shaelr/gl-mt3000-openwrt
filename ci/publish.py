@@ -46,7 +46,7 @@ def publish(folder, tag, openwrt, commit, run):
     marker = f'<!-- berylax-build {commit} {run} -->'
     notes = f"""**GL.iNet Beryl AX (GL-MT3000) only** · OpenWrt {openwrt}
 
-This build includes [NeoPhoenix {tag}](https://github.com/misal1337/gl-mt3000-openwrt/releases/tag/{tag}) and the fork’s Gateway Ports controls. Each port remembers its WAN settings and LAN VLAN profile.
+This Beryl AX image uses [NeoPhoenix {tag} shared source](https://github.com/misal1337/gl-mt3600be-openwrt/tree/{tag}) and the fork’s Gateway Ports controls. Each port remembers its WAN settings and LAN VLAN profile.
 
 Back up your configuration, then use **Settings → Updates → Install from File** to upload `{IMAGE}`. After installation, the dashboard checks this fork’s releases by default. An explicit repository override takes precedence.
 

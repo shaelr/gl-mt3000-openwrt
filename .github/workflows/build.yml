@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
     inputs:
       check_upstream:
-        description: Check for a new stable Beryl AX release instead of rebuilding
+        description: Check for a new stable MT3600BE source release instead of rebuilding
         type: boolean
         default: false
 concurrency:
