@@ -99,7 +99,6 @@ jobs:
   firmware:
     env:
       OPENWRT: ${{ needs.check.outputs.openwrt }}
-      VERSION: ${{ needs.check.outputs.version }}
     needs: check
     if: needs.check.outputs.build == 'true'
     runs-on: ubuntu-24.04
@@ -146,12 +145,16 @@ jobs:
           node src/packages/luci-app-cortex/tests/vlan/run.js
           node src/packages/luci-app-cortex/tests/ap/run.js
       - name: Build firmware
+        # Do not export VERSION into the SDK. Make re-exports its package
+        # revision to collectd, which expects a numeric version.
+        env:
+          FIRMWARE_VERSION: ${{ needs.check.outputs.version }}
         # The shared source's VERSION can lag its tag. Stamp this fork's version.
         run: |
           if [ "$GITHUB_REF_TYPE" = tag ]; then
             RELEASE="$GITHUB_REF_NAME"
           else
-            RELEASE="v$VERSION"
+            RELEASE="v$FIRMWARE_VERSION"
           fi
           [[ "$RELEASE" =~ ^v[0-9]+(\.[0-9]+)*$ ]] || exit 1
           export RELEASE
