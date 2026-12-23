@@ -121,6 +121,7 @@ jobs:
       - name: Test Gateway Ports
         run: |
           node src/packages/luci-app-cortex/tests/wan/run.js
+          node src/packages/luci-app-cortex/tests/wan/ports.js
           node src/packages/luci-app-cortex/tests/vlan/run.js
           node src/packages/luci-app-cortex/tests/ap/run.js
       - name: Build firmware

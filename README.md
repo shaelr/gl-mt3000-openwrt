@@ -23,7 +23,7 @@ Open-source firmware for the **GL.iNet Beryl AX (GL-MT3000)** travel router: Ope
 - **Hotel Wi-Fi repeater** with captive-portal login pages, shared with every device; saved networks join automatically
 - **Internet over USB**: Android and iPhone tethering, 4G/5G modems and sticks of any maker, with their model, band, signal and USB link speed shown
 - **USB Ethernet adapters** (1G to 10G: Realtek, ASIX, Aquantia and more) become extra LAN ports when plugged in
-- **Gateway Ports**: each port coloured by its link speed, with its chipset and a speed setting (Auto, or a maximum)
+- **Gateway Ports**: switch either Ethernet port between WAN and LAN, view its link speed and chipset, and set a maximum speed
 - **IPv6 Passthrough** on by default, hardware NAT (PPPoE included), Detect MTU, Smart Queues
 - **Router Mode**: Access Point or DMZ
 - **Zapret Unblocking**: opens sites a provider blocks by name, with no VPN and at full speed
@@ -60,7 +60,7 @@ In builds from this fork, open **Settings → Internet → Gateway Ports**. Disc
 
 The dropdown offers **WAN** on `eth0` and **WAN 2** on `eth1`, regardless of which uplink is active. Both ports use the same `br-lan` bridge in LAN mode.
 
-Switching to LAN saves that port’s WAN profile in `/etc/config/network`, including any ISP credentials. Switching back restores the profile. If the saved settings cannot be restored, the port stays on LAN. Only the first use of `eth1` as WAN 2 creates a new DHCP connection. Ports shared by multiple interfaces may require manual configuration in LuCI.
+In v3.0, switching either port to LAN disables its WAN connection in place, keeping the settings and ISP credentials in `/etc/config/network`. A profile saved by this fork’s v2.23 build is restored on the first switch back to WAN. In Access Point mode both ports display LAN and the dropdowns are disabled. Switching back restores the profile. If the saved settings cannot be restored, the port stays on LAN. Only the first use of `eth1` as WAN 2 creates a new DHCP connection. Ports shared by multiple interfaces may require manual configuration in LuCI.
 
 With VLAN filtering enabled, each port remembers its own native VLAN and tagged VLAN settings. On first use, a LAN port gets the default network untagged and **Allow All** for tagged networks. **Custom** keeps only the selected networks, while **Allow All** also includes new networks. If a saved VLAN is missing or filtering was disabled, the switch back to LAN stops so you can check the bridge configuration.
 
