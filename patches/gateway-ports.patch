@@ -12,7 +12,7 @@ index 5c7ec27..beba258 100644
  
  		state[p] = { native, tagged: tagged.sort(byNum), mode, custom: mode == 'custom' ? tm : [] };
 diff --git a/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/wan.js b/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/wan.js
-index a9e08b4..e454ad0 100644
+index e344689..02c09aa 100644
 --- a/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/wan.js
 +++ b/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/wan.js
 @@ -92,9 +92,15 @@ return baseclass.extend({
@@ -44,7 +44,7 @@ index a9e08b4..e454ad0 100644
  		const vd = uci.sections('network', 'device').filter((d) => d.name == dev && /^8021(q|ad)$/.test(d.type || ''))[0];
  
  		return vd ? String(vd.ifname || '') : dev.split('.')[0];
-@@ -118,6 +128,79 @@ return baseclass.extend({
+@@ -118,6 +128,81 @@ return baseclass.extend({
  	 * cortex_lan, and is no connection to the pages meanwhile (wans()).
  	 * toWan() puts it back as it was.
  	 */
@@ -91,6 +91,8 @@ index a9e08b4..e454ad0 100644
 +				if (!list.includes(x.id)) set.put('firewall', z['.name'], 'network', list.concat(x.id));
 +			}
 +		}
++		/* A restored MAC clone takes precedence over the generated port MAC. */
++		this.portMac(port, true);
 +		if (uci.get('network', n + '6', 'cortex_v6pass') == '1') this.relay6(n + '6', true);
 +		profile.mtu.forEach((d) => this.devMtu(d, true, n));
 +		for (const q of uci.sections('sqm', 'queue'))
@@ -124,7 +126,7 @@ index a9e08b4..e454ad0 100644
  	parked(port) {
  		return uci.sections('network', 'interface').filter((s) => s.cortex_lan == '1' && !s.cortex_onu &&
  			!(/6$/.test(s['.name']) && uci.get('network', s['.name'].slice(0, -1), 'cortex_lan') == '1') && this.portOf(s['.name']) == port)[0]?.['.name'] || null;
-@@ -125,7 +208,8 @@ return baseclass.extend({
+@@ -125,7 +210,8 @@ return baseclass.extend({
  
  	/* the interfaces that go with connection n: its IPv6 half, its ONU/ONT access */
  	family(n) {
@@ -134,7 +136,7 @@ index a9e08b4..e454ad0 100644
  			uci.sections('network', 'interface').filter((s) => s.cortex_onu == n).map((s) => s['.name']));
  	},
  
-@@ -142,13 +226,14 @@ return baseclass.extend({
+@@ -142,13 +228,14 @@ return baseclass.extend({
  		const b = this.bridge();
  		const port = this.portOf(n);
  
@@ -151,7 +153,7 @@ index a9e08b4..e454ad0 100644
  			set.put('sqm', q['.name'], 'enabled', '0');
  			set.put('sqm', q['.name'], 'cortex_lan', n);
  		});
-@@ -158,22 +243,29 @@ return baseclass.extend({
+@@ -158,24 +245,31 @@ return baseclass.extend({
  			set.put('network', k, 'cortex_lan', '1');
  			set.put('network', k, 'disabled', '1');
  		});
@@ -180,11 +182,14 @@ index a9e08b4..e454ad0 100644
  			set.put('network', k, 'cortex_lan_off', null);
  			set.put('network', k, 'cortex_lan', null);
  		});
+ 		/* (again: only now does a MAC address set on the connection count) */
+-		this.portMac(this.portOf(n), true);
++		this.portMac(port, true);
 +		if (uci.get('network', n + '6', 'cortex_v6pass') == '1') this.relay6(n + '6', true);
  		if (s.proto == 'pppoe' && s.mtu == '1500')
  			this.mtuDevs(s.device).forEach((d) => this.devMtu(d, true, n));
  		uci.sections('sqm', 'queue').filter((q) => q.cortex_lan == n).forEach((q) => {
-@@ -204,7 +296,7 @@ return baseclass.extend({
+@@ -206,7 +300,7 @@ return baseclass.extend({
  	movePort(n, p, ports) {
  		const from = this.portOf(n);
  
@@ -193,11 +198,10 @@ index a9e08b4..e454ad0 100644
  			return;
  
  		const other = this.wans().filter((w) => w['.name'] != n && this.portOf(w['.name']) == p)[0];
-@@ -543,13 +635,51 @@ return baseclass.extend({
+@@ -548,6 +642,43 @@ return baseclass.extend({
  		this.leaveLan(v.port);
  	},
  
--	/* the port leaves the LAN bridge */
 +	/* Store the port's own memberships, never a copy of the whole bridge.
 +	   Follow managed networks by name if their VLAN IDs change. Keep raw
 +	   flags for LuCI-created bridge VLANs without a corresponding network. */
@@ -235,10 +239,10 @@ index a9e08b4..e454ad0 100644
 +		catch (e) { return null; }
 +	},
 +
+ 	/* the port leaves the LAN bridge */
  	leaveLan(port) {
-+		/* the port leaves the LAN bridge */
- 		const b = this.bridge();
- 
+ 		this.portMac(port, true);
+@@ -557,6 +688,7 @@ return baseclass.extend({
  		if (b && L.toArray(b.ports).indexOf(port) >= 0) {
  			const vm = vlan.model(vui.io);	/* before the port list changes */
  			const rest = L.toArray(b.ports).filter((p) => p != port);
@@ -246,7 +250,7 @@ index a9e08b4..e454ad0 100644
  
  			set.put('network', b['.name'], 'ports', rest.length ? rest : null);
  			/* no port left: the LAN stays up for Wi-Fi and USB adapters */
-@@ -621,7 +751,7 @@ return baseclass.extend({
+@@ -656,7 +788,7 @@ return baseclass.extend({
  		const lan = uci.sections('dhcp', 'dhcp').filter((s) => s.interface == 'lan')[0];
  
  		/* turned off on one connection while another one still has it: stays */
@@ -255,7 +259,7 @@ index a9e08b4..e454ad0 100644
  		let w = uci.sections('dhcp', 'dhcp').filter((s) => s.interface == six)[0]?.['.name'];
  
  		if (on && !w) {
-@@ -666,7 +796,8 @@ return baseclass.extend({
+@@ -701,7 +833,8 @@ return baseclass.extend({
  		});
  	},
  
@@ -265,7 +269,7 @@ index a9e08b4..e454ad0 100644
  		const s = uci.get('network', n);
  		const port = String(s?.device || '').split('.')[0];
  		const al = this.alias(n);
-@@ -683,10 +814,10 @@ return baseclass.extend({
+@@ -718,10 +851,10 @@ return baseclass.extend({
  		const used = uci.sections('network', 'interface').some((x) => x.cortex_lan != '1' && String(x.device || '').split('.')[0] == port);
  
  		if (port && (ports || []).indexOf(port) >= 0 && !used)
@@ -275,10 +279,10 @@ index a9e08b4..e454ad0 100644
  
 -	joinLan(port) {
 +	joinLan(port, saved) {
- 		const b = this.bridge();
+ 		this.portMac(port, false);
  
- 		if (b && L.toArray(b.ports).indexOf(port) < 0) {
-@@ -695,9 +826,20 @@ return baseclass.extend({
+ 		const b = this.bridge();
+@@ -732,9 +865,20 @@ return baseclass.extend({
  
  			set.put('network', b['.name'], 'ports', all);
  
@@ -303,10 +307,10 @@ index a9e08b4..e454ad0 100644
  	}
  });
 diff --git a/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/wanform.js b/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/wanform.js
-index 8b7712e..6c88ee3 100644
+index 0bc5330..5ba1a1b 100644
 --- a/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/wanform.js
 +++ b/packages/luci-app-cortex/htdocs/luci-static/resources/cortex/wanform.js
-@@ -607,7 +607,10 @@ return baseclass.extend({
+@@ -586,7 +586,10 @@ return baseclass.extend({
  		if (!n) {
  			const taken = new Set(uci.sections('network', 'interface').map((i) => i['.name']));
  
@@ -419,7 +423,7 @@ index 1249e26..2c1500c 100644
  
  	handleSave: null,
 diff --git a/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/setup.js b/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/setup.js
-index e0a8c06..9c6bc22 100644
+index de8120b..e33912f 100644
 --- a/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/setup.js
 +++ b/packages/luci-app-cortex/htdocs/luci-static/resources/view/cortex/setup.js
 @@ -425,7 +425,8 @@ return view.extend({
@@ -470,7 +474,7 @@ index 293804e..75a5690 100644
  eq('no Wi-Fi: the last LAN port', [ r.pick('eth1', 1), r.state() ], [ 'refused', 'wan LAN' ]);
  r.pick('eth0', 0); r.pick('eth1', 1);
 diff --git a/packages/luci-app-cortex/tests/wan/run.js b/packages/luci-app-cortex/tests/wan/run.js
-index d0d6f2c..59569df 100644
+index f967a54..01a8112 100644
 --- a/packages/luci-app-cortex/tests/wan/run.js
 +++ b/packages/luci-app-cortex/tests/wan/run.js
 @@ -1,8 +1,7 @@
@@ -491,7 +495,7 @@ index d0d6f2c..59569df 100644
 -	const confs = { network: sections.map((s) => Object.assign({}, s)), dhcp: [], sqm: (sqm || []).map((s) => Object.assign({}, s)), firewall: [ { '.name': 'wanzone', '.type': 'zone', name: 'wan', network: [ 'wan' ] } ] };
 +	const confs = { network: sections.map((s) => Object.assign({}, s)), dhcp: [], upnpd: [], sqm: (sqm || []).map((s) => Object.assign({}, s)), firewall: [ { '.name': 'wanzone', '.type': 'zone', name: 'wan', network: [ 'wan' ] } ] };
  	let nid = 0;
- 	const find = (c, sid) => confs[c].filter((s) => s['.name'] == sid)[0];
+ 	const find = (c, sid) => (confs[c] || []).filter((s) => s['.name'] == sid)[0];
  	const uci = {
 @@ -40,9 +39,10 @@ function world(sections, sqm) {
  		cidr(s) { const ip = L.toArray(s?.ipaddr)[0]; return ip ? (ip.indexOf('/') > 0 ? ip : `${ip}/${this.mask2bits(s.netmask || '255.255.255.0') ?? 24}`) : null; }
@@ -506,7 +510,7 @@ index d0d6f2c..59569df 100644
  }
  
  let pass = 0, fail = 0;
-@@ -205,5 +205,111 @@ t('WAN 2 made and removed while the WAN is parked', () => {
+@@ -205,5 +205,153 @@ t('WAN 2 made and removed while the WAN is parked', () => {
  	eq([ net('br').ports, wan.parked('eth0') ], [ [ 'eth0', 'eth1' ], 'wan' ], 'both LAN');
  });
  
@@ -524,6 +528,46 @@ index d0d6f2c..59569df 100644
 +	g.change(0, '-');
 +	return g;
 +}
++
++const portmac = { '.name': 'portmac', eth0: '02:00:00:00:00:10', eth1: '02:00:00:00:00:11' };
++const portDevice = (uci, port) => uci.sections('network', 'device').find((s) => s.name == port);
++
++t('each WAN uses its own assigned MAC and releases it for LAN', () => {
++	const { confs, change, uci, net } = lanPorts();
++	confs.neophoenix = [ portmac ];
++	const macs = () => [ 'eth0', 'eth1' ].map((p) => portDevice(uci, p)?.macaddr);
++	eq([ change(0, '+'), change(1, '+') ], [ true, true ], 'both WAN');
++	eq(macs(), [ portmac.eth0, portmac.eth1 ], 'assigned addresses');
++	change(1, '-');
++	eq(macs(), [ portmac.eth0, undefined ], 'WAN 2 parked');
++	eq(net('things').ports, [ 'eth1:u*' ], 'WAN 2 returns to IoT VLAN');
++	change(0, '-');
++	eq(macs(), [ undefined, undefined ], 'both LAN');
++	change(1, '+');
++	eq(macs(), [ undefined, portmac.eth1 ], 'WAN 2 restored independently');
++});
++
++t('port and connection MAC overrides survive parking and restoring', () => {
++	const { confs, change, uci, net } = lanPorts();
++	confs.neophoenix = [ portmac ];
++	const custom = '02:00:00:00:00:20', clone = '02:00:00:00:00:21';
++	uci.add('network', 'device', 'manual');
++	Object.assign(net('manual'), { name: 'eth0', macaddr: custom });
++	change(0, '+');
++	change(1, '+');
++	net('wan2').macaddr = clone;
++	for (const role of [ '-', '+' ]) {
++		eq([ change(0, role), change(1, role) ], [ true, true ], 'role ' + role);
++		eq([ net('manual').macaddr, net('wan2').macaddr, portDevice(uci, 'eth1') ],
++			[ custom, clone, undefined ], 'no default MAC over a clone');
++	}
++});
++
++t('without a MAC map neither WAN gains a device override', () => {
++	const { change, uci } = lanPorts();
++	eq([ change(0, '+'), change(1, '+') ], [ true, true ], 'both WAN');
++	eq(uci.sections('network', 'device').map((d) => d.name), [ 'br-lan' ], 'native hardware addresses');
++});
 +
 +t('two independent LAN profiles, Custom stays explicit when a VLAN is added', () => {
 +	const { change, net, uci } = lanPorts();
@@ -593,7 +637,8 @@ index d0d6f2c..59569df 100644
 +
 +
 +t('v2.23 backup restores once, then parks in place', () => {
-+	const { wan, net, uci } = world([ BR, LANIF ]);
++	const { wan, net, uci, confs } = world([ BR, LANIF ]);
++	confs.neophoenix = [ portmac ];
 +	const ports = [ 'eth0', 'eth1' ];
 +	net('br').ports = ports;
 +	eq(wan.switchToWan('eth0', ports), false, 'no default WAN');
@@ -602,9 +647,10 @@ index d0d6f2c..59569df 100644
 +	net(sid).profile = 'broken';
 +	eq(wan.switchToWan('eth0', ports), false, 'reject invalid backup');
 +	net(sid).profile = JSON.stringify({ port: 'eth0', queues: [], mtu: [], sections: [
-+		{ id: 'wan', type: 'interface', zones: [ 'wan' ], options: { device: 'eth0', proto: 'pppoe', username: 'test' } }
++		{ id: 'wan', type: 'interface', zones: [ 'wan' ], options: { device: 'eth0', proto: 'pppoe', username: 'test', macaddr: '02:00:00:00:00:30' } }
 +	] });
 +	eq(wan.switchToWan('eth0', ports), true, 'restore');
++	eq([ net('wan').macaddr, portDevice(uci, 'eth0') ], [ '02:00:00:00:00:30', undefined ], 'restored clone overrides the mapped MAC');
 +	eq([ net(sid), net('wan').username ], [ null, 'test' ], 'migrated');
 +	eq([ wan.toLan('wan'), wan.parked('eth0'), net('wan').username ], [ true, 'wan', 'test' ], 'parked');
 +});
